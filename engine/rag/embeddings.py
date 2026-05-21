@@ -24,7 +24,8 @@ class SentenceTransformerEmbedder:
 			normalize_embeddings=self.config.normalize,
 			show_progress_bar=False,
 		)
-		return [e.tolist() for e in embeddings]
+		vectorss = [e.tolist() for e in embeddings]
+		return vectorss
 
 	def embed_query(self, query: str) -> list[float]:
 		return self.embed_texts([query])[0]

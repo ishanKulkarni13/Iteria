@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -160,6 +161,20 @@ def chunk_documents_spacy(
 	return chunks
 
 
+def _emit_record(
+	*,
+	log_handle: Any | None,
+	stdout: bool,
+	record: dict[str, Any],
+) -> None:
+	line = json.dumps(record, ensure_ascii=True)
+	if log_handle is not None:
+		log_handle.write(line + "\n")
+		log_handle.flush()
+	if stdout:
+		print(line)
+
+
 def run_ingest(
 	*,
 	docs_dir: str,
@@ -169,38 +184,107 @@ def run_ingest(
 	reset: bool,
 	spacy_model: str,
 	embedding_model: str,
+	log_file: str | None,
+	log_stdout: bool,
 ) -> dict[str, Any]:
 	settings = get_settings()
 
-	docs = load_documents(docs_dir=docs_dir, glob=glob)
-	chunks = chunk_documents_spacy(
-		docs,
-		chunk_size=settings.chunk_size,
-		chunk_overlap=settings.chunk_overlap,
-		spacy_model=spacy_model,
+	log_handle = None
+	if log_file:
+		log_path = Path(log_file)
+		log_path.parent.mkdir(parents=True, exist_ok=True)
+		log_handle = log_path.open("a", encoding="utf-8")
+
+	_emit_record(
+		log_handle=log_handle,
+		stdout=log_stdout,
+		record={
+			"type": "ingest_start",
+			"docs_dir": docs_dir,
+			"glob": glob,
+			"persist_dir": persist_dir,
+			"collection": collection,
+			"spacy_model": spacy_model,
+			"embedding_model": embedding_model,
+			"chunk_size": settings.chunk_size,
+			"chunk_overlap": settings.chunk_overlap,
+		},
 	)
 
-	store = ChromaVectorStore(config=ChromaConfig(persist_dir=persist_dir, collection_name=collection))
-	if reset:
-		store.reset()
+	try:
+		docs = load_documents(docs_dir=docs_dir, glob=glob)
+		for d in docs:
+			_emit_record(
+				log_handle=log_handle,
+				stdout=log_stdout,
+				record={
+					"type": "document",
+					"metadata": dict(d.metadata),
+					"text": d.page_content,
+				},
+			)
 
-	embedder = SentenceTransformerEmbedder(config=EmbeddingConfig(model_name=embedding_model))
-	embeddings = embedder.embed_texts([c.text for c in chunks])
+		chunks = chunk_documents_spacy(
+			docs,
+			chunk_size=settings.chunk_size,
+			chunk_overlap=settings.chunk_overlap,
+			spacy_model=spacy_model,
+		)
+		for c in chunks:
+			_emit_record(
+				log_handle=log_handle,
+				stdout=log_stdout,
+				record={
+					"type": "chunk",
+					"chunk_id": c.chunk_id,
+					"doc_id": c.doc_id,
+					"chunk_index": c.chunk_index,
+					"metadata": dict(c.metadata),
+					"text": c.text,
+				},
+			)
 
-	store.upsert(
-		ids=[c.chunk_id for c in chunks],
-		documents=[c.text for c in chunks],
-		embeddings=embeddings,
-		metadatas=[c.metadata for c in chunks],
-	)
+		store = ChromaVectorStore(config=ChromaConfig(persist_dir=persist_dir, collection_name=collection))
+		if reset:
+			store.reset()
 
-	return {
-		"documents": len(docs),
-		"chunks": len(chunks),
-		"collection": collection,
-		"persist_dir": persist_dir,
-		"stored_count": store.count(),
-	}
+		embedder = SentenceTransformerEmbedder(config=EmbeddingConfig(model_name=embedding_model))
+		embeddings = embedder.embed_texts([c.text for c in chunks])
+		for i, c in enumerate(chunks):
+			vec = embeddings[i] if i < len(embeddings) else []
+			_emit_record(
+				log_handle=log_handle,
+				stdout=log_stdout,
+				record={
+					"type": "embedding",
+					"chunk_id": c.chunk_id,
+					"vector": vec,
+				},
+			)
+
+		store.upsert(
+			ids=[c.chunk_id for c in chunks],
+			documents=[c.text for c in chunks],
+			embeddings=embeddings,
+			metadatas=[c.metadata for c in chunks],
+		)
+
+		result = {
+			"documents": len(docs),
+			"chunks": len(chunks),
+			"collection": collection,
+			"persist_dir": persist_dir,
+			"stored_count": store.count(),
+		}
+		_emit_record(
+			log_handle=log_handle,
+			stdout=log_stdout,
+			record={"type": "ingest_complete", **result},
+		)
+		return result
+	finally:
+		if log_handle is not None:
+			log_handle.close()
 
 
 def main() -> None:
@@ -211,6 +295,16 @@ def main() -> None:
 	parser.add_argument("--collection", default="iteria")
 	parser.add_argument("--reset", action="store_true")
 	parser.add_argument("--spacy-model", default="en_core_web_sm")
+	parser.add_argument(
+		"--log-file",
+		default="",
+		help="Optional JSONL log file for documents, chunks, and embeddings",
+	)
+	parser.add_argument(
+		"--log-stdout",
+		action="store_true",
+		help="Print JSONL log records to stdout as they are generated",
+	)
 	parser.add_argument(
 		"--embedding-model",
 		default="sentence-transformers/all-MiniLM-L6-v2",
@@ -226,6 +320,8 @@ def main() -> None:
 		reset=args.reset,
 		spacy_model=args.spacy_model,
 		embedding_model=args.embedding_model,
+		log_file=args.log_file or None,
+		log_stdout=bool(args.log_stdout),
 	)
 	print("Ingestion complete:")
 	for k, v in result.items():
