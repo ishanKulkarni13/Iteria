@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -175,6 +176,42 @@ def _emit_record(
 		print(line)
 
 
+def _truncate_text(text: str, *, limit: int = 120) -> str:
+	flat = " ".join(text.split())
+	if len(flat) <= limit:
+		return flat
+	if limit <= 3:
+		return flat[:limit]
+	return flat[: limit - 3] + "..."
+
+
+def _format_vector_preview(vec: list[float], *, limit: int) -> str:
+	if limit <= 0 or not vec:
+		return "[]"
+	preview = vec[:limit]
+	parts = ", ".join(f"{v:.4f}" for v in preview)
+	suffix = ", ..." if len(vec) > limit else ""
+	return f"[{parts}{suffix}]"
+
+
+def _embedding_stats(vec: list[float]) -> dict[str, float | int]:
+	if not vec:
+		return {"dim": 0, "min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0, "norm": 0.0}
+	dim = len(vec)
+	mean = sum(vec) / dim
+	var = sum((v - mean) ** 2 for v in vec) / dim
+	std = math.sqrt(var)
+	norm = math.sqrt(sum(v * v for v in vec))
+	return {
+		"dim": dim,
+		"min": float(min(vec)),
+		"max": float(max(vec)),
+		"mean": float(mean),
+		"std": float(std),
+		"norm": float(norm),
+	}
+
+
 def run_ingest(
 	*,
 	docs_dir: str,
@@ -186,6 +223,8 @@ def run_ingest(
 	embedding_model: str,
 	log_file: str | None,
 	log_stdout: bool,
+	log_stdout_human: bool,
+	embed_preview: int,
 ) -> dict[str, Any]:
 	settings = get_settings()
 
@@ -210,6 +249,14 @@ def run_ingest(
 			"chunk_overlap": settings.chunk_overlap,
 		},
 	)
+	if log_stdout_human:
+		print(
+			"INGEST start "
+			f"docs_dir={docs_dir} glob={glob} "
+			f"persist_dir={persist_dir} collection={collection} "
+			f"spacy_model={spacy_model} embedding_model={embedding_model} "
+			f"chunk_size={settings.chunk_size} chunk_overlap={settings.chunk_overlap}"
+		)
 
 	try:
 		docs = load_documents(docs_dir=docs_dir, glob=glob)
@@ -223,6 +270,13 @@ def run_ingest(
 					"text": d.page_content,
 				},
 			)
+			if log_stdout_human:
+				path = d.metadata.get("path") or d.metadata.get("source") or ""
+				preview = _truncate_text(d.page_content, limit=140)
+				print(
+					f"DOC path={path} chars={len(d.page_content)} "
+					f"preview=\"{preview}\""
+				)
 
 		chunks = chunk_documents_spacy(
 			docs,
@@ -243,6 +297,12 @@ def run_ingest(
 					"text": c.text,
 				},
 			)
+			if log_stdout_human:
+				preview = _truncate_text(c.text, limit=140)
+				print(
+					f"CHUNK id={c.chunk_id} idx={c.chunk_index} chars={len(c.text)} "
+					f"preview=\"{preview}\""
+				)
 
 		store = ChromaVectorStore(config=ChromaConfig(persist_dir=persist_dir, collection_name=collection))
 		if reset:
@@ -261,6 +321,17 @@ def run_ingest(
 					"vector": vec,
 				},
 			)
+			if log_stdout_human:
+				stats = _embedding_stats(vec)
+				preview = _format_vector_preview(vec, limit=embed_preview)
+				print(
+					"EMBED "
+					f"chunk_id={c.chunk_id} "
+					f"dim={stats['dim']} norm={stats['norm']:.4f} "
+					f"mean={stats['mean']:.4f} std={stats['std']:.4f} "
+					f"min={stats['min']:.4f} max={stats['max']:.4f} "
+					f"preview={preview}"
+				)
 
 		store.upsert(
 			ids=[c.chunk_id for c in chunks],
@@ -281,6 +352,13 @@ def run_ingest(
 			stdout=log_stdout,
 			record={"type": "ingest_complete", **result},
 		)
+		if log_stdout_human:
+			print(
+				"INGEST complete "
+				f"documents={result['documents']} "
+				f"chunks={result['chunks']} "
+				f"stored_count={result['stored_count']}"
+			)
 		return result
 	finally:
 		if log_handle is not None:
@@ -306,6 +384,17 @@ def main() -> None:
 		help="Print JSONL log records to stdout as they are generated",
 	)
 	parser.add_argument(
+		"--log-stdout-human",
+		action="store_true",
+		help="Print human-readable logs to stdout as they are generated",
+	)
+	parser.add_argument(
+		"--embed-preview",
+		type=int,
+		default=6,
+		help="Number of embedding dimensions to preview in human logs",
+	)
+	parser.add_argument(
 		"--embedding-model",
 		default="sentence-transformers/all-MiniLM-L6-v2",
 		help="HuggingFace sentence-transformers model id",
@@ -322,6 +411,8 @@ def main() -> None:
 		embedding_model=args.embedding_model,
 		log_file=args.log_file or None,
 		log_stdout=bool(args.log_stdout),
+		log_stdout_human=bool(args.log_stdout_human),
+		embed_preview=max(0, int(args.embed_preview)),
 	)
 	print("Ingestion complete:")
 	for k, v in result.items():
