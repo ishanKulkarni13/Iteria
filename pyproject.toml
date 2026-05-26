@@ -22,6 +22,11 @@ rag = [
   "sentence-transformers>=3.0",
 ]
 
+viz = [
+  "numpy>=1.26",
+  "matplotlib>=3.8",
+]
+
 dev = [
   "ruff>=0.4",
 ]
