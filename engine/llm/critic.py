@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,8 @@ from engine.models import (
     RetrievedItem,
     compute_overall_score,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,22 @@ class GeminiCritic:
 			or groundedness < self._settings.min_groundedness
 			or relevance < self._settings.min_relevance
 			or completeness < self._settings.min_completeness
+		)
+
+		# ── Structured debug logging ────────────────────────────────────────
+		logger.debug(
+			"GeminiCritic evaluated | model=%s "
+			"groundedness=%.3f relevance=%.3f completeness=%.3f overall=%.3f",
+			self._config.model,
+			groundedness,
+			relevance,
+			completeness,
+			overall,
+		)
+		logger.debug(
+			"GeminiCritic decision | should_retry=%s feedback=%r",
+			should_retry,
+			feedback,
 		)
 
 		return CriticResult(
