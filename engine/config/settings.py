@@ -33,6 +33,17 @@ class Settings(BaseSettings):
 	chroma_collection_name: str = "iteria"
 	embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
 
+	# LLM generator (Gemini) and short-term memory
+	use_llm_generator: bool = False
+	llm_provider: str = "gemini"
+	llm_model: str = "gemini-2.5-flash"
+	llm_temperature: float | None = Field(default=None, ge=0)
+	llm_use_memory: bool = True
+	memory_max_turns: int = Field(default=6, ge=0, le=50)
+
+	# Temporary phase toggle: critic always approves
+	critic_always_approve: bool = False
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

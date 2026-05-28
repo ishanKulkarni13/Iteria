@@ -98,3 +98,23 @@ class SimpleCritic:
             feedback=feedback,
             should_retry=bool(should_retry),
         )
+
+
+class AlwaysApproveCritic:
+    """Critic stub that always approves (temporary phase)."""
+
+    def __init__(self, *, settings: Settings) -> None:
+        self._settings = settings
+
+    def evaluate(self, query: str, *, draft: DraftAnswer, contexts: list[RetrievedItem]) -> CriticResult:
+        del query, draft, contexts
+        return CriticResult(
+            scores=CriticScores(
+                groundedness=1.0,
+                completeness=1.0,
+                relevance=1.0,
+                overall=1.0,
+            ),
+            feedback="Approved.",
+            should_retry=False,
+        )

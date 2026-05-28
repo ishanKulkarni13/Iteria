@@ -103,7 +103,7 @@ Performs additional checks for hallucination or unsupported claims.
 - Python
 - FastAPI
 - Vector Database (ChromaDB / Pinecone)
-- LLM (GPT / Claude or equivalent)
+- LLM (Gemini Developer API via google-genai)
 
 ---
 
@@ -130,12 +130,24 @@ Open:
 
 - `http://127.0.0.1:8000/docs`
 
+### LLM quick start (Gemini)
+
+```powershell
+uv sync --extra llm
+$env:GEMINI_API_KEY = "YOUR_KEY"
+```
+
+See `docs/llm-integration.md` for full configuration.
+
 ---
 
 ## 📚 Docs
 
 - Core engine architecture: `docs/core-architecture.md`
 - API endpoints: `docs/endpoints.md`
+- LLM integration: `docs/llm-integration.md`
+- Memory (single session): `docs/memory.md`
+- Module ownership: `docs/module-ownership.md`
 
 ---
 
@@ -163,6 +175,7 @@ Open:
 - Better retrieval ranking strategies
 - UI for visualizing reasoning steps
 - Domain-specific optimization
+- Multi-user memory with persistence
 
 ---
 

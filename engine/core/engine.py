@@ -3,8 +3,8 @@ from __future__ import annotations
 import time
 
 from engine.config.settings import Settings, get_settings
-from engine.core.critic import SimpleCritic
-from engine.core.generator import ExtractiveGroundedGenerator
+from engine.core.critic import AlwaysApproveCritic, SimpleCritic
+from engine.core.generator import BaseGenerator, ExtractiveGroundedGenerator
 from engine.core.retriever import BaseRetriever, ChromaRetriever, SimpleLocalDocsRetriever
 from engine.core.rewriter import SimpleQueryRewriter
 from engine.models import EngineResponse, IterationTrace
@@ -16,8 +16,8 @@ class IteriaEngine:
 		*,
 		settings: Settings,
 		retriever: BaseRetriever,
-		generator: ExtractiveGroundedGenerator,
-		critic: SimpleCritic,
+		generator: BaseGenerator,
+		critic: SimpleCritic | AlwaysApproveCritic,
 		rewriter: SimpleQueryRewriter,
 	) -> None:
 		self.settings = settings
@@ -121,8 +121,32 @@ def build_default_engine(*, settings: Settings | None = None) -> IteriaEngine:
 		retriever = ChromaRetriever(settings=settings)
 	else:
 		retriever = SimpleLocalDocsRetriever(settings=settings)
-	generator = ExtractiveGroundedGenerator()
-	critic = SimpleCritic(settings=settings)
+
+	if settings.use_llm_generator:
+		if settings.llm_provider.lower() != "gemini":
+			raise ValueError(f"Unsupported LLM provider: {settings.llm_provider}")
+		from engine.llm.generator import GeminiGeneratorConfig, GeminiGroundedGenerator
+		from engine.memory.session import get_single_session_memory
+		memory = (
+			get_single_session_memory(max_turns=settings.memory_max_turns)
+			if settings.llm_use_memory
+			else None
+		)
+		generator = GeminiGroundedGenerator(
+			config=GeminiGeneratorConfig(
+				model=settings.llm_model,
+				temperature=settings.llm_temperature,
+				use_memory=settings.llm_use_memory,
+			),
+			memory=memory,
+		)
+	else:
+		generator = ExtractiveGroundedGenerator()
+
+	if settings.critic_always_approve:
+		critic = AlwaysApproveCritic(settings=settings)
+	else:
+		critic = SimpleCritic(settings=settings)
 	rewriter = SimpleQueryRewriter()
 	return IteriaEngine(
 		settings=settings,

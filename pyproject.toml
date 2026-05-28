@@ -27,6 +27,10 @@ viz = [
   "matplotlib>=3.8",
 ]
 
+llm = [
+  "google-genai>=0.5",
+]
+
 dev = [
   "ruff>=0.4",
 ]
