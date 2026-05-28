@@ -30,6 +30,27 @@ class CriticScores(BaseModel):
     overall: float = Field(ge=0, le=1)
 
 
+def compute_overall_score(
+    *,
+    groundedness: float,
+    relevance: float,
+    completeness: float,
+    w_groundedness: float = 0.45,
+    w_relevance: float = 0.30,
+    w_completeness: float = 0.25,
+) -> float:
+    """Shared weighted scoring formula for all critic implementations.
+
+    Centralised here so that the weights are never duplicated across files.
+    Pass custom weights from Settings to make them user-configurable.
+    """
+    return float(
+        w_groundedness * groundedness
+        + w_relevance * relevance
+        + w_completeness * completeness
+    )
+
+
 class CriticResult(BaseModel):
     scores: CriticScores
     feedback: str

@@ -1,65 +1,109 @@
 from __future__ import annotations
 
 import re
+from typing import Protocol
 
 from engine.config.settings import Settings
-from engine.models import CriticResult, CriticScores, DraftAnswer, RetrievedItem
+from engine.models import (
+    CriticResult,
+    CriticScores,
+    DraftAnswer,
+    RetrievedItem,
+    compute_overall_score,
+)
+
+
+class BaseCritic(Protocol):
+    """Structural protocol that all critic implementations must satisfy.
+
+    The engine depends only on this interface, making critics fully swappable.
+    """
+
+    def evaluate(
+        self,
+        query: str,
+        *,
+        draft: DraftAnswer,
+        contexts: list[RetrievedItem],
+    ) -> CriticResult:
+        raise NotImplementedError
 
 
 def _tokenize(text: str) -> set[str]:
+    """Lower-case alpha-numeric token set. Ignores stop words by length (≥ 2 chars)."""
     return {t for t in re.findall(r"[a-zA-Z0-9]{2,}", text.lower())}
 
 
 class SimpleCritic:
     """Heuristic critic that scores groundedness/completeness/relevance.
 
-    Replace later with an LLM-based critic if desired.
+    Uses token overlap and citation substring matching. Operates entirely
+    locally with zero latency. Swap for GeminiCritic when semantic accuracy
+    is required.
     """
 
     def __init__(self, *, settings: Settings) -> None:
         self._settings = settings
 
-    def evaluate(self, query: str, *, draft: DraftAnswer, contexts: list[RetrievedItem]) -> CriticResult:
+    def evaluate(
+        self,
+        query: str,
+        *,
+        draft: DraftAnswer,
+        contexts: list[RetrievedItem],
+    ) -> CriticResult:
         query_tokens = _tokenize(query)
         answer_tokens = _tokenize(draft.text)
 
-        # Relevance: how much of the query vocabulary appears in the answer.
+        # ── Relevance ──────────────────────────────────────────────────────
+        # How much of the query vocabulary appears in the answer.
         if not query_tokens:
             relevance = 0.0
         else:
             relevance = len(query_tokens & answer_tokens) / len(query_tokens)
 
-        # Completeness (heuristic): coverage of query tokens + presence of at least one
-        # concrete statement (we approximate by requiring minimum answer length).
+        # ── Completeness ───────────────────────────────────────────────────
+        # Query-token coverage + length heuristic (≥ 60 chars = "substantial").
         length_bonus = 1.0 if len(draft.text.strip()) >= 60 else 0.5
         completeness = min(1.0, relevance * 0.7 + 0.3 * length_bonus)
 
-        # Groundedness: citations exist and reference retrieved chunks; quoted text must
-        # come from those chunks.
+        # ── Groundedness ───────────────────────────────────────────────────
+        # FIX: three distinct states instead of binary:
+        #   • No citations at all   → 0.5  (neutral — can't verify, not penalised)
+        #   • Citations present but all fail validation → 0.0  (hallucination signal)
+        #   • Some citations pass   → ratio of valid citations
         retrieved_ids = {c.chunk_id for c in contexts}
-        quoted_ok = 0
-        for citation in draft.citations:
-            if citation.chunk_id not in retrieved_ids:
-                continue
-            if citation.quote is None:
-                quoted_ok += 1
-                continue
-            # quote should be a substring of its referenced context
-            ctx = next((c for c in contexts if c.chunk_id == citation.chunk_id), None)
-            if ctx:
-                quote_norm = " ".join(citation.quote.replace("…", "").split())
-                ctx_norm = " ".join(ctx.text.split())
-                if quote_norm[:40] and quote_norm[:40] in ctx_norm:
+        if not draft.citations:
+            groundedness = 0.5  # neutral: no citations to validate
+        else:
+            quoted_ok = 0
+            for citation in draft.citations:
+                if citation.chunk_id not in retrieved_ids:
+                    continue
+                if citation.quote is None:
                     quoted_ok += 1
-
-        groundedness = 0.0
-        if draft.citations:
+                    continue
+                ctx = next(
+                    (c for c in contexts if c.chunk_id == citation.chunk_id), None
+                )
+                if ctx:
+                    quote_norm = " ".join(citation.quote.replace("…", "").split())
+                    ctx_norm = " ".join(ctx.text.split())
+                    if quote_norm[:40] and quote_norm[:40] in ctx_norm:
+                        quoted_ok += 1
             groundedness = quoted_ok / len(draft.citations)
 
-        overall = float(
-            0.45 * groundedness + 0.30 * relevance + 0.25 * completeness
+        # ── Overall score (shared utility — single source of truth) ────────
+        overall = compute_overall_score(
+            groundedness=groundedness,
+            relevance=relevance,
+            completeness=completeness,
+            w_groundedness=self._settings.critic_weight_groundedness,
+            w_relevance=self._settings.critic_weight_relevance,
+            w_completeness=self._settings.critic_weight_completeness,
         )
 
+        # ── Feedback assembly ───────────────────────────────────────────────
         missing_terms: list[str] = []
         if query_tokens:
             missing_terms = sorted(list(query_tokens - answer_tokens))[:8]
@@ -101,13 +145,23 @@ class SimpleCritic:
 
 
 class AlwaysApproveCritic:
-    """Critic stub that always approves (temporary phase)."""
+    """Critic stub that always approves — used during development/debug phases.
 
-    def __init__(self, *, settings: Settings) -> None:
-        self._settings = settings
+    Requires no settings. If you find yourself using this in production,
+    that is a bug — switch to SimpleCritic or GeminiCritic.
+    """
 
-    def evaluate(self, query: str, *, draft: DraftAnswer, contexts: list[RetrievedItem]) -> CriticResult:
-        del query, draft, contexts
+    def __init__(self) -> None:
+        pass
+
+    def evaluate(
+        self,
+        query: str,
+        *,
+        draft: DraftAnswer,
+        contexts: list[RetrievedItem],
+    ) -> CriticResult:
+        del query, draft, contexts  # intentionally unused
         return CriticResult(
             scores=CriticScores(
                 groundedness=1.0,
