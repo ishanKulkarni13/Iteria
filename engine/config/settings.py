@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,6 +41,18 @@ class Settings(BaseSettings):
 	llm_temperature: float | None = Field(default=None, ge=0)
 	llm_use_memory: bool = True
 	memory_max_turns: int = Field(default=6, ge=0, le=50)
+
+	# Critic configuration
+	# critic_type is strictly validated — typos raise a startup error
+	critic_type: Literal["heuristic", "gemini"] = "heuristic"
+	critic_llm_provider: str = "gemini"
+	critic_llm_model: str = "gemini-2.5-flash"
+	critic_llm_temperature: float | None = Field(default=None, ge=0)
+
+	# Scoring weights (must sum to 1.0 — validated by the shared utility)
+	critic_weight_groundedness: float = Field(default=0.45, ge=0, le=1)
+	critic_weight_relevance: float = Field(default=0.30, ge=0, le=1)
+	critic_weight_completeness: float = Field(default=0.25, ge=0, le=1)
 
 	# Temporary phase toggle: critic always approves
 	critic_always_approve: bool = False
