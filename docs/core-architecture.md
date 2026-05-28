@@ -15,12 +15,13 @@ It’s designed so the agentic reasoning loop works even before the vector DB in
   - Input: query + retrieved chunks
   - Output: `DraftAnswer` (answer + citations)
   - Current implementation is **extractive** (quotes/summarizes retrieved text)
-  - Later: swap in LLM-backed generator
+  - LLM implementation lives in `engine/llm/generator.py` (Gemini)
 
 - `critic.py`
   - Input: query + draft + retrieved chunks
   - Output: `CriticResult` with 3 scores + overall + retry decision
   - Enforces: groundedness, relevance, completeness
+  - Temporary option: `AlwaysApproveCritic` for the LLM-only phase
 
 - `rewriter.py`
   - Input: query + critic feedback + draft
@@ -30,6 +31,11 @@ It’s designed so the agentic reasoning loop works even before the vector DB in
   - Iteration controller:
     - retrieve → generate → critique → accept OR rewrite → repeat
     - stops at `max_iterations` or when critic accepts
+
+## Memory (Single Session)
+
+- `engine/memory/session.py` stores short-term conversation turns for a single
+  active session. The LLM generator injects this history into prompts.
 
 ## Data Contracts
 
@@ -105,6 +111,15 @@ uv venv --python 3.13
 uv sync --extra rag
 uv run python -m spacy download en_core_web_sm
 ```
+
+### LLM extras (Gemini)
+
+```powershell
+uv sync --extra llm
+```
+
+Set the API key and enable the generator in your environment.
+See `docs/llm-integration.md`.
 
 ### Ingest documents into Chroma
 

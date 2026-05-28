@@ -11,6 +11,7 @@ __pycache__/
 
 # Envs / uv
 .venv/
+.env
 
 # Local vector DB
 data/vector_db/
