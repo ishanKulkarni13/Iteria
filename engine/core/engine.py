@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 
 from engine.config.settings import Settings, get_settings
-from engine.core.critic import AlwaysApproveCritic, SimpleCritic
+from engine.core.critic import AlwaysApproveCritic, BaseCritic, SimpleCritic
 from engine.core.generator import BaseGenerator, ExtractiveGroundedGenerator
 from engine.core.retriever import BaseRetriever, ChromaRetriever, SimpleLocalDocsRetriever
 from engine.core.rewriter import SimpleQueryRewriter
@@ -17,7 +17,7 @@ class IteriaEngine:
 		settings: Settings,
 		retriever: BaseRetriever,
 		generator: BaseGenerator,
-		critic: SimpleCritic | AlwaysApproveCritic,
+		critic: BaseCritic,
 		rewriter: SimpleQueryRewriter,
 	) -> None:
 		self.settings = settings
@@ -144,7 +144,12 @@ def build_default_engine(*, settings: Settings | None = None) -> IteriaEngine:
 		generator = ExtractiveGroundedGenerator()
 
 	if settings.critic_always_approve:
-		critic = AlwaysApproveCritic(settings=settings)
+		critic = AlwaysApproveCritic()
+	elif settings.critic_type.lower() == "gemini":
+		if settings.critic_llm_provider.lower() != "gemini":
+			raise ValueError(f"Unsupported LLM provider for Critic: {settings.critic_llm_provider}")
+		from engine.llm.critic import GeminiCritic
+		critic = GeminiCritic(settings=settings)
 	else:
 		critic = SimpleCritic(settings=settings)
 	rewriter = SimpleQueryRewriter()
