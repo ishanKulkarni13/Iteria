@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 
 from engine.core.engine import build_default_engine
 from engine.models import (
@@ -46,6 +47,20 @@ def retrieve(req: RetrieveRequest) -> RetrieveResponse:
 def generate(req: GenerateRequest) -> GenerateResponse:
     draft = engine.generator.generate(req.query, contexts=req.contexts)
     return GenerateResponse(draft=draft)
+
+
+@app.post("/api/v1/iteria/generate_stream")
+def generate_stream(req: GenerateRequest) -> StreamingResponse:
+    """Stream the answer text token-by-token in real time.
+
+    Returns a plain-text stream of the answer as it is generated.
+    Citations and memory are updated server-side after the stream completes.
+    """
+    def _stream():
+        for chunk in engine.generator.generate_stream(req.query, contexts=req.contexts):
+            yield chunk
+
+    return StreamingResponse(_stream(), media_type="text/plain")
 
 
 @app.post("/api/v1/iteria/evaluate", response_model=EvaluateResponse)

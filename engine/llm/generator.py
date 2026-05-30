@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Iterator
 
 from engine.config.prompts import GENERATOR_SYSTEM
 from engine.llm.gemini_client import GeminiClient, GeminiConfig
@@ -39,13 +38,121 @@ class GeminiGroundedGenerator:
 			)
 		)
 
+	# ------------------------------------------------------------------
+	# Blocking generation
+	# ------------------------------------------------------------------
+
 	def generate(self, query: str, *, contexts: list[RetrievedItem]) -> DraftAnswer:
+		"""Blocking generation. Returns a fully-parsed DraftAnswer."""
 		prompt = self._build_prompt(query=query, contexts=contexts)
-		raw = self._client.generate(prompt=prompt)
-		answer, citations = self._parse_response(raw, contexts=contexts)
+		raw = self._client.generate(prompt=prompt, response_schema=DraftAnswer)
+		draft = self._parse_response(raw, contexts=contexts)
 		if self._memory is not None:
-			self._memory.add_turn(user_text=query, assistant_text=answer)
-		return DraftAnswer(text=answer, citations=citations)
+			self._memory.add_turn(user_text=query, assistant_text=draft.text)
+		return draft
+
+	# ------------------------------------------------------------------
+	# Streaming generation
+	# ------------------------------------------------------------------
+
+	def generate_stream(self, query: str, *, contexts: list[RetrievedItem]) -> Iterator[str]:
+		"""Stream the answer text in real time.
+
+		Yields decoded text chunks as they arrive from the Gemini API.
+		After the stream is exhausted, citation validation and memory updates
+		are performed using the fully accumulated JSON response.
+		"""
+		prompt = self._build_prompt(query=query, contexts=contexts)
+		raw_chunks: list[str] = []
+
+		# Consume the raw JSON stream, yielding only the decoded text field.
+		yield from self._stream_text_from_json_stream(
+			self._client.generate_stream(prompt=prompt, response_schema=DraftAnswer),
+			raw_chunks,
+		)
+
+		# After streaming completes, parse the full JSON for citations + memory.
+		full_raw = "".join(raw_chunks)
+		draft = self._parse_response(full_raw, contexts=contexts)
+		if self._memory is not None:
+			self._memory.add_turn(user_text=query, assistant_text=draft.text)
+
+	def _stream_text_from_json_stream(
+		self,
+		stream: Iterator[str],
+		raw_chunks: list[str],
+	) -> Iterator[str]:
+		"""Parse and yield only the `text` field value from a streaming JSON response.
+
+		The Gemini API streams chunks of a JSON string like:
+		  `{"text": "Hello Wor`  →  `ld", "citations": [...]}`
+		This helper extracts and decodes only the `text` field on-the-fly,
+		while `raw_chunks` accumulates everything for later parsing.
+		"""
+		buffer = ""
+		in_text_value = False  # True once we've found the opening quote of the text value
+		escaped = False
+		finished_text = False  # True once we've emitted the full text field
+
+		for chunk in stream:
+			raw_chunks.append(chunk)
+
+			if finished_text:
+				# Keep consuming (and accumulating) the rest of the stream for citations.
+				continue
+
+			buffer += chunk
+
+			# ----------------------------------------------------------
+			# Locate the start of the "text" field value if not found yet.
+			# ----------------------------------------------------------
+			if not in_text_value:
+				idx = buffer.find('"text"')
+				if idx != -1:
+					colon_idx = buffer.find(':', idx + len('"text"'))
+					if colon_idx != -1:
+						# Skip whitespace then find the opening quote of the value.
+						quote_idx = buffer.find('"', colon_idx + 1)
+						if quote_idx != -1:
+							# Discard the JSON preamble; start parsing the value.
+							buffer = buffer[quote_idx + 1:]
+							in_text_value = True
+
+			# ----------------------------------------------------------
+			# Parse the text value character by character, respecting escapes.
+			# ----------------------------------------------------------
+			if in_text_value:
+				decoded: list[str] = []
+				consumed = 0
+
+				for char in buffer:
+					if escaped:
+						escape_map = {'n': '\n', 't': '\t', 'r': '\r', 'f': '\f', 'b': '\b'}
+						decoded.append(escape_map.get(char, char))
+						escaped = False
+						consumed += 1
+					elif char == '\\':
+						escaped = True
+						consumed += 1
+					elif char == '"':
+						# Closing quote — text field ends here.
+						in_text_value = False
+						finished_text = True
+						consumed += 1
+						break
+					else:
+						decoded.append(char)
+						consumed += 1
+
+				if decoded:
+					yield "".join(decoded)
+
+				# Drop the consumed characters from the buffer.
+				buffer = buffer[consumed:]
+
+	# ------------------------------------------------------------------
+	# Helpers
+	# ------------------------------------------------------------------
 
 	def _build_prompt(self, *, query: str, contexts: list[RetrievedItem]) -> str:
 		context_lines: list[str] = []
@@ -59,9 +166,7 @@ class GeminiGroundedGenerator:
 			history_block = self._memory.format_history()
 
 		return (
-			"Return JSON only with keys: answer (string) and citations (list).\n"
-			"Citations must be a list of objects with keys: chunk_id, quote.\n"
-			"If the context is insufficient, answer politely and set citations to [].\n\n"
+			"If the context is insufficient, answer politely and leave citations empty.\n\n"
 			"Context:\n"
 			f"{context_block}\n\n"
 			f"{history_block}\n\n"
@@ -73,37 +178,16 @@ class GeminiGroundedGenerator:
 		text: str,
 		*,
 		contexts: list[RetrievedItem],
-	) -> tuple[str, list[Citation]]:
-		payload = self._extract_json(text)
-		if payload is None:
-			return text.strip() or "No answer generated.", []
-
-		answer = str(payload.get("answer") or "").strip() or "No answer generated."
-		citations_raw = payload.get("citations")
-		citations: list[Citation] = []
-		if isinstance(citations_raw, list):
-			valid_ids = {c.chunk_id for c in contexts}
-			for item in citations_raw:
-				if not isinstance(item, dict):
-					continue
-				chunk_id = str(item.get("chunk_id") or "").strip()
-				if not chunk_id or (valid_ids and chunk_id not in valid_ids):
-					continue
-				quote = item.get("quote")
-				quote_str = str(quote).strip() if quote is not None else None
-				citations.append(Citation(chunk_id=chunk_id, quote=quote_str))
-		return answer, citations
-
-	def _extract_json(self, text: str) -> dict[str, Any] | None:
+	) -> DraftAnswer:
 		try:
-			return json.loads(text)
-		except json.JSONDecodeError:
-			pass
-		start = text.find("{")
-		end = text.rfind("}")
-		if start == -1 or end == -1 or end <= start:
-			return None
-		try:
-			return json.loads(text[start : end + 1])
-		except json.JSONDecodeError:
-			return None
+			draft = DraftAnswer.model_validate_json(text)
+		except Exception:
+			return DraftAnswer(text=text.strip() or "No answer generated.", citations=[])
+
+		valid_ids = {c.chunk_id for c in contexts}
+		valid_citations: list[Citation] = []
+		for c in draft.citations:
+			if c.chunk_id in valid_ids:
+				valid_citations.append(c)
+
+		return DraftAnswer(text=draft.text.strip() or "No answer generated.", citations=valid_citations)
