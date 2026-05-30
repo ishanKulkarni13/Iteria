@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 
 from engine.core.engine import build_default_engine
 from engine.models import (
@@ -14,6 +15,7 @@ from engine.models import (
     RetrieveResponse,
     RewriteRequest,
     RewriteResponse,
+    SimpleQueryResponse,
 )
 
 app = FastAPI(title="Iteria API", version="0.1.0")
@@ -48,6 +50,20 @@ def generate(req: GenerateRequest) -> GenerateResponse:
     return GenerateResponse(draft=draft)
 
 
+@app.post("/api/v1/iteria/generate_stream")
+def generate_stream(req: GenerateRequest) -> StreamingResponse:
+    """Stream the answer text token-by-token in real time.
+
+    Returns a plain-text stream of the answer as it is generated.
+    Citations and memory are updated server-side after the stream completes.
+    """
+    def _stream():
+        for chunk in engine.generator.generate_stream(req.query, contexts=req.contexts):
+            yield chunk
+
+    return StreamingResponse(_stream(), media_type="text/plain")
+
+
 @app.post("/api/v1/iteria/evaluate", response_model=EvaluateResponse)
 def evaluate(req: EvaluateRequest) -> EvaluateResponse:
     critic = engine.critic.evaluate(req.query, draft=req.draft, contexts=req.contexts)
@@ -58,3 +74,25 @@ def evaluate(req: EvaluateRequest) -> EvaluateResponse:
 def rewrite(req: RewriteRequest) -> RewriteResponse:
     rewritten = engine.rewriter.rewrite(req.query, critic_feedback=req.feedback, draft=req.draft)
     return RewriteResponse(rewritten_query=rewritten)
+
+
+@app.post("/api/v1/iteria/simple_query", response_model=SimpleQueryResponse)
+def simple_query(req: QueryRequest) -> SimpleQueryResponse:
+    full_response = engine.answer(
+        req.query,
+        max_iterations=req.max_iterations,
+        top_k=req.top_k,
+        debug=True,  # Ensure trace is returned for timing calculation
+    )
+    
+    total_time = 0
+    if full_response.trace:
+        for trace in full_response.trace:
+            total_time += trace.timings_ms.get("total", 0)
+            
+    return SimpleQueryResponse(
+        answer=full_response.answer,
+        iteration_count=full_response.iteration_count,
+        total_time_ms=total_time,
+        accepted=full_response.accepted,
+    )
