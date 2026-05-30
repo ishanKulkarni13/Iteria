@@ -98,3 +98,10 @@ class RewriteRequest(BaseModel):
 
 class RewriteResponse(BaseModel):
     rewritten_query: str
+
+
+class SimpleQueryResponse(BaseModel):
+    answer: str
+    iteration_count: int
+    total_time_ms: int
+    accepted: bool

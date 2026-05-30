@@ -15,6 +15,7 @@ from engine.models import (
     RetrieveResponse,
     RewriteRequest,
     RewriteResponse,
+    SimpleQueryResponse,
 )
 
 app = FastAPI(title="Iteria API", version="0.1.0")
@@ -73,3 +74,25 @@ def evaluate(req: EvaluateRequest) -> EvaluateResponse:
 def rewrite(req: RewriteRequest) -> RewriteResponse:
     rewritten = engine.rewriter.rewrite(req.query, critic_feedback=req.feedback, draft=req.draft)
     return RewriteResponse(rewritten_query=rewritten)
+
+
+@app.post("/api/v1/iteria/simple_query", response_model=SimpleQueryResponse)
+def simple_query(req: QueryRequest) -> SimpleQueryResponse:
+    full_response = engine.answer(
+        req.query,
+        max_iterations=req.max_iterations,
+        top_k=req.top_k,
+        debug=True,  # Ensure trace is returned for timing calculation
+    )
+    
+    total_time = 0
+    if full_response.trace:
+        for trace in full_response.trace:
+            total_time += trace.timings_ms.get("total", 0)
+            
+    return SimpleQueryResponse(
+        answer=full_response.answer,
+        iteration_count=full_response.iteration_count,
+        total_time_ms=total_time,
+        accepted=full_response.accepted,
+    )
