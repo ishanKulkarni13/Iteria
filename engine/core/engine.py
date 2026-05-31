@@ -5,6 +5,7 @@ import time
 from engine.config.settings import Settings, get_settings
 from engine.core.critic import AlwaysApproveCritic, BaseCritic, SimpleCritic
 from engine.core.generator import BaseGenerator, ExtractiveGroundedGenerator
+from engine.core.ranker import BaseRanker, CrossEncoderRanker
 from engine.core.retriever import BaseRetriever, ChromaRetriever, SimpleLocalDocsRetriever
 from engine.core.rewriter import SimpleQueryRewriter
 from engine.models import EngineResponse, IterationTrace
@@ -19,12 +20,14 @@ class IteriaEngine:
 		generator: BaseGenerator,
 		critic: BaseCritic,
 		rewriter: SimpleQueryRewriter,
+		ranker: BaseRanker | None = None,
 	) -> None:
 		self.settings = settings
 		self.retriever = retriever
 		self.generator = generator
 		self.critic = critic
 		self.rewriter = rewriter
+		self.ranker = ranker
 
 	def answer(
 		self,
@@ -59,12 +62,19 @@ class IteriaEngine:
 
 		for i in range(1, max_iterations + 1):
 			t0 = time.perf_counter()
-			retrieved = self.retriever.retrieve(current_query, top_k=top_k)
+			broad_top_k = self.settings.retriever_broad_top_k if self.ranker else top_k
+			retrieved = self.retriever.retrieve(current_query, top_k=broad_top_k)
 			t1 = time.perf_counter()
-			draft = self.generator.generate(current_query, contexts=retrieved)
+			
+			if self.ranker:
+				retrieved = self.ranker.rank(current_query, retrieved, top_k=top_k)
 			t2 = time.perf_counter()
-			critic = self.critic.evaluate(current_query, draft=draft, contexts=retrieved)
+			
+			draft = self.generator.generate(current_query, contexts=retrieved)
 			t3 = time.perf_counter()
+			
+			critic = self.critic.evaluate(current_query, draft=draft, contexts=retrieved)
+			t4 = time.perf_counter()
 
 			if critic.scores.overall > best_score:
 				best_score = critic.scores.overall
@@ -86,9 +96,10 @@ class IteriaEngine:
 					rewritten_query=rewritten_query,
 					timings_ms={
 						"retrieve": int((t1 - t0) * 1000),
-						"generate": int((t2 - t1) * 1000),
-						"critic": int((t3 - t2) * 1000),
-						"total": int((t3 - t0) * 1000),
+						"rank": int((t2 - t1) * 1000) if self.ranker else 0,
+						"generate": int((t3 - t2) * 1000),
+						"critic": int((t4 - t3) * 1000),
+						"total": int((t4 - t0) * 1000),
 					},
 				)
 			)
@@ -153,12 +164,18 @@ def build_default_engine(*, settings: Settings | None = None) -> IteriaEngine:
 	else:
 		critic = SimpleCritic(settings=settings)
 	rewriter = SimpleQueryRewriter()
+	
+	ranker: BaseRanker | None = None
+	if settings.use_ranker:
+		ranker = CrossEncoderRanker(settings=settings)
+
 	return IteriaEngine(
 		settings=settings,
 		retriever=retriever,
 		generator=generator,
 		critic=critic,
 		rewriter=rewriter,
+		ranker=ranker,
 	)
 
 

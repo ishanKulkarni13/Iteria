@@ -32,7 +32,17 @@ class Settings(BaseSettings):
 	use_chroma_retriever: bool = False
 	chroma_persist_dir: str = "data/vector_db"
 	chroma_collection_name: str = "iteria"
+	
+	embedding_provider: Literal["local", "gemini"] = "gemini"
 	embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+	gemini_embedding_model: str = "gemini-embedding-2"
+
+	# Ranker configuration
+	use_ranker: bool = False
+	ranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+	ranker_top_k: int = Field(default=3, ge=1, le=50)
+	retriever_broad_top_k: int = Field(default=15, ge=1, le=100)
+
 
 	# LLM generator (Gemini) and short-term memory
 	use_llm_generator: bool = False
