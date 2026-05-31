@@ -1,0 +1,2 @@
+[console_scripts]
+iteria = interfaces.cli.main:app
