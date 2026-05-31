@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dotenv import load_dotenv
+load_dotenv()
+
 import argparse
 import hashlib
 import json
@@ -220,6 +223,7 @@ def run_ingest(
 	collection: str,
 	reset: bool,
 	spacy_model: str,
+	embedding_provider: str,
 	embedding_model: str,
 	log_file: str | None,
 	log_stdout: bool,
@@ -244,6 +248,7 @@ def run_ingest(
 			"persist_dir": persist_dir,
 			"collection": collection,
 			"spacy_model": spacy_model,
+			"embedding_provider": embedding_provider,
 			"embedding_model": embedding_model,
 			"chunk_size": settings.chunk_size,
 			"chunk_overlap": settings.chunk_overlap,
@@ -254,7 +259,7 @@ def run_ingest(
 			"INGEST start "
 			f"docs_dir={docs_dir} glob={glob} "
 			f"persist_dir={persist_dir} collection={collection} "
-			f"spacy_model={spacy_model} embedding_model={embedding_model} "
+			f"spacy_model={spacy_model} provider={embedding_provider} model={embedding_model} "
 			f"chunk_size={settings.chunk_size} chunk_overlap={settings.chunk_overlap}"
 		)
 
@@ -308,7 +313,14 @@ def run_ingest(
 		if reset:
 			store.reset()
 
-		embedder = SentenceTransformerEmbedder(config=EmbeddingConfig(model_name=embedding_model))
+		from engine.rag.embeddings import get_embedder
+		settings.embedding_provider = embedding_provider
+		if embedding_provider == "gemini":
+			settings.gemini_embedding_model = embedding_model
+		else:
+			settings.embedding_model_name = embedding_model
+			
+		embedder = get_embedder(settings)
 		embeddings = embedder.embed_texts([c.text for c in chunks])
 		for i, c in enumerate(chunks):
 			vec = embeddings[i] if i < len(embeddings) else []
@@ -395,9 +407,15 @@ def main() -> None:
 		help="Number of embedding dimensions to preview in human logs",
 	)
 	parser.add_argument(
+		"--embedding-provider",
+		default="gemini",
+		choices=["local", "gemini"],
+		help="Which embedding provider to use",
+	)
+	parser.add_argument(
 		"--embedding-model",
-		default="sentence-transformers/all-MiniLM-L6-v2",
-		help="HuggingFace sentence-transformers model id",
+		default="gemini-embedding-2",
+		help="Model ID to use (e.g. gemini-embedding-2 or sentence-transformers/all-MiniLM-L6-v2)",
 	)
 
 	args = parser.parse_args()
@@ -408,6 +426,7 @@ def main() -> None:
 		collection=args.collection,
 		reset=args.reset,
 		spacy_model=args.spacy_model,
+		embedding_provider=args.embedding_provider,
 		embedding_model=args.embedding_model,
 		log_file=args.log_file or None,
 		log_stdout=bool(args.log_stdout),

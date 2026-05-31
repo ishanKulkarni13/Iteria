@@ -131,12 +131,10 @@ class ChromaRetriever:
     def __init__(self, *, settings: Settings) -> None:
         self._settings = settings
 
-        from engine.rag.embeddings import EmbeddingConfig, SentenceTransformerEmbedder
+        from engine.rag.embeddings import get_embedder
         from engine.rag.vector_store import ChromaConfig, ChromaVectorStore
 
-        self._embedder = SentenceTransformerEmbedder(
-            config=EmbeddingConfig(model_name=settings.embedding_model_name)
-        )
+        self._embedder = get_embedder(settings)
         self._store = ChromaVectorStore(
             config=ChromaConfig(
                 persist_dir=settings.chroma_persist_dir,
