@@ -30,8 +30,8 @@ BANNER = (
 
 
 def print_banner() -> None:
-    console.print(Padding(Text(BANNER, style="bold cyan", justify="left"), (2, 1, 0, 1)))
-    console.print(Padding(Text("Agentic RAG with iterative self-correction", style="bold white"), (0, 1, 2, 1)))
+    console.print(Padding(Text(BANNER, style="bold cyan", justify="left"), (2, 1, 0, 3)))
+    console.print(Padding(Text("Agentic RAG with iterative self-correction", style="bold white"), (0, 1, 2, 2)))
 
 
 def print_answer(response: EngineResponse, *, debug: bool = False) -> None:
