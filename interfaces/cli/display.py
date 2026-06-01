@@ -7,6 +7,7 @@ from rich.console import Console
 from rich.live import Live
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+from rich.padding import Padding
 from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
@@ -18,23 +19,19 @@ from engine.config.settings import Settings
 console = Console()
 
 
-BANNER = r"""
-  ___  _                _
- |_ _|| |_  ___  _ _  (_) __ _
-  | | |  _|/ -_)| '_| | |/ _` |
- |___| \__|\___||_|   |_|\__,_|
-"""
+BANNER = (
+    "██╗████████╗███████╗██████╗ ██╗ █████╗\n"
+    "██║╚══██╔══╝██╔════╝██╔══██╗██║██╔══██╗\n"
+    "██║   ██║   █████╗  ██████╔╝██║███████║\n"
+    "██║   ██║   ██╔══╝  ██╔══██╗██║██╔══██║\n"
+    "██║   ██║   ███████╗██║  ██║██║██║  ██║\n"
+    "╚═╝   ╚═╝   ╚══════╝╚═╝  ╚═╝╚═╝╚═╝  ╚═╝"
+)
 
 
 def print_banner() -> None:
-    console.print(
-        Panel(
-            Text(BANNER, style="bold cyan", justify="center"),
-            subtitle="[dim]Agentic RAG with iterative self-correction[/dim]",
-            border_style="cyan",
-            padding=(0, 2),
-        )
-    )
+    console.print(Padding(Text(BANNER, style="bold cyan", justify="left"), (2, 1, 0, 3)))
+    console.print(Padding(Text("Agentic RAG with iterative self-correction", style="bold white"), (0, 1, 2, 2)))
 
 
 def print_answer(response: EngineResponse, *, debug: bool = False) -> None:
