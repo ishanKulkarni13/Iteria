@@ -65,6 +65,27 @@ def ask(
                 if q.lower() in {"exit", "quit", "q"}:
                     console.print("\n[dim]Goodbye![/dim]")
                     break
+                
+                if q.startswith("/config"):
+                    from interfaces.cli.commands.config import app as config_app
+                    args = q.split()[1:]
+                    try:
+                        # Call the Typer app directly instead of via CliRunner to preserve 
+                        # exact Rich terminal formatting and colors, catching SystemExit 
+                        # so that Typer errors don't crash the interactive loop.
+                        config_app(args, prog_name="iteria config")
+                    except SystemExit:
+                        pass
+                    
+                    # Rebuild the engine completely so that all sub-components (like Critic, Retriever)
+                    # are re-initialized with the newly saved settings.
+                    if args and args[0] == "set":
+                        from engine.config.settings import get_settings
+                        get_settings.cache_clear()
+                        engine = build_default_engine(settings=get_settings())
+                        console.print("[dim]Engine rebuilt with new settings.[/dim]")
+                    continue
+
                 _run_query(q)
                 console.print()
             except KeyboardInterrupt:

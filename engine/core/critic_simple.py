@@ -56,9 +56,25 @@ class SimpleCritic:
 			else 0.0
 		)
 
+		# If the LLM is declining to answer, force relevance to 0 to trigger a retry
+		draft_lower = draft.text.lower()
+		declined_phrases = [
+			"i cannot provide",
+			"i apologize",
+			"i am sorry",
+			"not present in the",
+			"provided context",
+			"does not mention",
+		]
+		if any(phrase in draft_lower for phrase in declined_phrases):
+			relevance = 0.0
+
 		# ── Completeness ───────────────────────────────────────────────────
 		length_bonus = 1.0 if len(draft.text.strip()) >= 60 else 0.5
 		completeness = min(1.0, relevance * 0.7 + 0.3 * length_bonus)
+		
+		if relevance == 0.0:
+			completeness = 0.0
 
 		# ── Groundedness ───────────────────────────────────────────────────
 		# Three distinct states:

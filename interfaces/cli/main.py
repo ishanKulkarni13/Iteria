@@ -13,6 +13,7 @@ from interfaces.cli.commands.ask import app as ask_app
 from interfaces.cli.commands.ingest import app as ingest_app
 from interfaces.cli.commands.inspect import app as inspect_app
 from interfaces.cli.commands.retrieve import app as retrieve_app
+from interfaces.cli.commands.config import app as config_app
 
 app = typer.Typer(
     name="iteria",
@@ -25,6 +26,7 @@ app.add_typer(ask_app, name="ask")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(inspect_app, name="inspect")
 app.add_typer(retrieve_app, name="retrieve")
+app.add_typer(config_app, name="config")
 
 
 if __name__ == "__main__":

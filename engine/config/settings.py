@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+GLOBAL_ENV_PATH = Path.home() / ".iteria" / ".env"
+
 
 class Settings(BaseSettings):
 	model_config = SettingsConfigDict(
 		env_prefix="ITERIA_",
-		env_file=".env",
+		env_file=(str(GLOBAL_ENV_PATH), ".env"),
 		extra="ignore",
 	)
 

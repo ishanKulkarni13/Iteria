@@ -70,16 +70,6 @@ class SimpleLocalDocsRetriever:
         if self._docs_dir.exists():
             candidate_paths.extend(sorted(self._docs_dir.glob("*.txt")))
 
-        # Also index project docs for a useful out-of-the-box demo.
-        repo_root = Path(os.getcwd())
-        readme = repo_root / "README.md"
-        if readme.exists():
-            candidate_paths.append(readme)
-
-        docs_md_dir = repo_root / "docs"
-        if docs_md_dir.exists():
-            candidate_paths.extend(sorted(docs_md_dir.glob("*.md")))
-
         for path in candidate_paths:
             try:
                 text = path.read_text(encoding="utf-8")
